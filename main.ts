@@ -1,29 +1,42 @@
-// Lantern Grand Prix — kart racer edition.
-// Entry hand-in program (Node 22, standard library only).
-// The game itself is the static site under game/ (game/index.html, no build step,
-// no network). This program copies game/ and screenshots/ beside this file into
-// the output directory and writes dossier.json with the vendored make.fun library,
-// so the judge receives exactly what a browser would play.
-// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Lantern Grand Prix hand-in entrypoint (Node 22, no dependencies).
+//
+// The playable game is the static page in game/index.html. This program
+// stages that page plus the four race screenshots into the output folder,
+// sanity-checks the staging, and asks the vendored make.fun library to
+// write dossier.json describing exactly what a judge's browser will load.
+//
+// Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const root = fileURLToPath(new URL('.', import.meta.url));
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const gameDir = join(root, 'game');
+const shotsDir = join(root, 'screenshots');
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+function fail(message: string): never {
+  console.error(`Lantern Grand Prix hand-in aborted: ${message}`);
+  process.exit(1);
 }
 
-// The scorer's caps: at most 4 screenshots of 256 KiB, game/ within the file,
-// byte and path limits, and the dossier text budget.
+// Preflight: refuse to stage a dossier that cannot be played or judged.
+if (!existsSync(join(gameDir, 'index.html'))) fail('game/index.html is missing');
+const shots = existsSync(shotsDir)
+  ? readdirSync(shotsDir).filter((name) => /\.(jpe?g|png)$/i.test(name))
+  : [];
+if (shots.length < 3 || shots.length > 4) {
+  fail(`expected 3-4 screenshots, found ${shots.length}`);
+}
+
+mkdirSync(outDir, { recursive: true });
+cpSync(gameDir, join(outDir, 'game'), { recursive: true });
+cpSync(shotsDir, join(outDir, 'screenshots'), { recursive: true });
+
+// Caps handed to the dossier builder, mirroring the competition limits:
+// four screenshots of at most 256 KiB each and a bounded text budget.
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -33,10 +46,10 @@ const caps: DossierCaps = {
 };
 
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log("dossier.json written: Lantern Grand Prix is ready to judge.");
+  const dossier = buildDossier(outDir, caps);
+  writeFileSync(join(outDir, 'dossier.json'), dossier);
+  console.log(`dossier.json written (${shots.length} screenshots staged).`);
 } catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  console.error('main.ts: no dossier.json written: ' + err.message);
-  process.exitCode = 1;
+  if (err instanceof DossierError) fail(err.message);
+  throw err;
 }
